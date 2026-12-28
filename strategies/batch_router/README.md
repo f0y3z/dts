@@ -20,16 +20,17 @@ Builds multi-order delivery routes using multi-seed greedy cheapest insertion co
 - O(1) clear-corridor physics + exact tick-by-tick storm/NFZ steering rollouts near hazards.
 
 ## Strengths
-- **0 crashes, 0 NFZ hits, 0 invalid actions** across all 16 maps, fast (~1.38 s avg CPU/map).
-- Big improvement over single-order strategies on frontier, storm-heavy, and holdout maps (`Holdout Agg = 432.27` vs `413.82` for `value_rate`, `pub_04_frontier_relay = 507.05` vs `467.84`).
+- **0 crashes, 0 NFZ hits, 0 invalid actions** across all 16 benchmark maps, and the **fastest custom strategy** (`1953.1 ms` avg CPU/map).
+- Big improvement over single-order strategies on frontier, storm-heavy, and holdout maps (`Holdout Agg = 432.09` vs `413.82` for `value_rate`, `pub_04_frontier_relay = 507.05` vs `467.84`).
 
 ## Weaknesses
-- Heavy-biased fleet leaves $50-$60 unspent on several budgets and fields fewer concurrent drones (e.g., 8 drones on $1000 vs 10 possible).
-- Conservative safety margin (`~35-40` battery on Heavy/Runner) restricted average batch size to ~1.1 stops.
-- No dedicated recon zone scanning.
+- Heavy-biased fleet leaves `$50–$60` unspent on several budgets and fields fewer concurrent drones (e.g., 8 drones on `$1000` vs 9–10 possible).
+- Conservative safety margin and lack of pre-charge lookahead restrict average batch size.
+- No dedicated recon zone scanning (`0/1` recon on `pub_03_cold_chain_surge`).
 
-## Benchmark Results
-- **Public Agg (0.7*Avg + 0.3*Min):** `549.01` (Avg `567.0`, Min `507.1`) — Maps 1-4: `584.58`, `564.80`, `611.57`, `507.05`
-- **Tune Agg:** `438.88` (Avg `474.9`, Min `354.8`)
-- **Holdout Agg:** `432.27` (Avg `457.0`, Min `374.6`)
-- **Totals across all 16 maps:** `0` crashes, `0` NFZ hits, `0` invalid actions, avg CPU `1384.8 ms`.
+## Benchmark Results (Final 16-Map Run)
+- **Public Agg (`0.7*Avg + 0.3*Min`):** `546.97` (Avg `564.08`, Min `507.05`) — Maps 1–4: `578.12`, `566.03`, `605.11`, `507.05`
+- **Tune Agg:** `440.29` (Avg `475.22`, Min `358.78`)
+- **Holdout Agg:** `432.09` (Avg `456.75`, Min `374.55`)
+- **All-16 Agg:** `450.99` (Avg `490.51`, Min `358.78`)
+- **Totals across all 16 maps:** `0` crashes, `0` NFZ hits, `0` invalid actions, avg CPU `1953.1 ms`.

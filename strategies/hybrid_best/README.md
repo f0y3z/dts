@@ -1,49 +1,51 @@
-# Strategy: `hybrid_best` (Winner — Shipped as `TEAMCODE.py`)
+# Strategy: `hybrid_best` (Winner -> Shipped as `TEAMCODE.py`)
 
 ## Core Idea
-Combines `value_rate` scoring (exact priority weights, perishable freshness decay, on-time SLA cliff, early-turnaround bonus, and energy efficiency) with `batch_router` multi-order trips (multi-seed cheapest insertion + 2-opt + priority/deadline ordering), augmented with dynamic hub-demand & pad-congestion load-balancing (from `zone_fleet`), proactive recon zone scanning, and strict exact-physics battery safety.
+Unifies expected value-rate scoring (`value_rate`) with multi-order tour construction (`batch_router`) on an exact-physics battery, hazard, and deadline safety layer, enhanced via controlled one-at-a-time ablations with **pre-charge lookahead** and **`zone_fleet`-style 10-tick dynamic sector rebalancing (`ONLINE`-only return affinity)**. Candidate single- and multi-order trips are scored by expected points per cycle tick — explicitly modeling priority multipliers (`4x/2x/1x`), perishable freshness decay, the on-time SLA cliff (`700` vs `225`), early-turnaround bonus (`+60`), `useful_work / battery` energy efficiency, passive recon piggyback, and return-hub continuity.
 
 ## Fleet Draft
-- Stateless budget-knapsack solver evaluating feasible `(HEAVY, RUNNER, SCOUT)` combinations against `fleet_budget`, `max_fleet_size`, `charge_pads`, map frontier spread (maximum distance from a 5x5 grid across `[100..900]^2` to the nearest hub), and `initial_recon_zones`.
-- Leaves minimal unspent budget (`$0–$20` across public maps) while guaranteeing `>= 2 HEAVY` for `> 7.5 kg` coverage on budgets `>= 750`, strong `RUNNER` range on spread/pad-tight maps, and a `SCOUT` deployed at the hub nearest the earliest recon zone.
-- Drafts `HEAVY` first, then `RUNNER`, then `SCOUT`, balanced across hubs proportionally to `charge_pads`.
+- Stateless budget-knapsack enumeration over all feasible `(HEAVY, RUNNER, SCOUT)` combinations respecting `fleet_budget` and `max_fleet_size`.
+- Computes geometric frontier spread (`_map_frontier_score` across a 5×5 map grid) and pad tightness (`total_pads`) to shift class weights automatically between balanced/Scout-rich valley maps (`S3/R4/H2`, `S5/R3/H2`) and longer-range Runner/Heavy frontier maps (`S3/R5/H2`, `S2/R4/H2`).
+- Drafts `HEAVY` first, then `RUNNER`, then `SCOUT`, assigning home hubs proportionally to `charge_pads` while placing at least one `SCOUT` near the earliest initial recon zone.
 
 ## Order Choice
-- Builds candidate single and multi-order batches (up to 4 stops for `HEAVY`, 3 for `RUNNER`, 2 for `SCOUT`) via multi-seed cheapest insertion, deterministic 2-opt, and priority/deadline reordering.
-- Evaluates each candidate trip on exact projected delivery ticks (`<= min(239, expire_tick)`), freshness decay, on-time vs grace-window value, early-turnaround slack, `useful_work / drain` efficiency, passive recon sweep credit, return-hub continuity, and class-weight affinity.
-- Tracks live per-hub demand-per-drone (`hub_demand / (hub_drone_load + 1)`) during repositioning and airborne return-to-hub selection so drones spread proportionally to demand instead of clumping at low-demand hubs.
+- Processes docked empty drones after pre-blackout pad reservation, prioritizing Heavies when local `>7.5 kg` cargo is waiting and ascending `max_payload` (`SCOUT -> RUNNER -> HEAVY`) otherwise so Scouts take light perishables while Heavies take heavy batches.
+- Evaluates up to 5 top local seeds per drone and expands each to up to `4` stops (`HEAVY`), `3` (`RUNNER`), or `2` (`SCOUT`) via cheapest insertion + 2-opt + priority/deadline ordering variants, accepting stops whose marginal value exceeds the trip's cycle opportunity cost (`0.25 * median_rate`).
+- **Pre-charge lookahead:** When pads are free and waiting `1–5` ticks (`1–4` for batches) unlocks a feasible trip whose rate (including charge-wait ticks in the denominator) beats the best immediately feasible trip by `> 1.18x`, the drone charges instead of settling for an inferior single order.
+- **Recon scanning:** Piggybacks passive `sensor_radius` sweeps during delivery/return legs and dispatches the nearest fast idle `SCOUT`/`RUNNER` to active recon zones with unrevealed orders.
+- **Repositioning & Sector Rebalancing:** Balances cross-hub repositioning by demand per assigned drone (`crowd_div`) and rebalances soft hub sectors every 10 ticks (discounting `WARNING`/`OUTAGE` hubs) to guide airborne return-to-base decisions when hubs are `ONLINE`.
 
 ## Charging & Blackouts
-- Checks `hub_blackouts` for both current `OUTAGE` and arrival-time `OUTAGE`; never plans a return-to-charge at a hub that will be offline upon arrival.
-- Pre-charges docked drones when a hub reports `WARNING` (`blackout_in <= 10`, battery `< 85%`, pad available, labeled `pre_bo_chg`).
-- Tracks per-tick `pad_claims` and adds a pad-congestion penalty during airborne hub selection when battery `< 65%`.
+- Tracks deterministic per-tick `pad_claims` against each hub's `charge_pads`.
+- Pre-charges at hubs showing `WARNING` (`blackout_in <= 10`, battery `< 85%`) when pads are free.
+- Enforces arrival-time blackout checks (`_hub_powered_at`) on all planned trips and prefers `ONLINE` hubs on return; in emergency/abort RTB, checks actual battery reachability (`r_dr_p <= bat - 3.0`) and safely lands at an `OUTAGE` hub (where docked `IDLE` costs `0.0` battery/tick) rather than attempting an unreachable powered hub.
 
 ## Hazard Handling
-- Precomputes wind schedule, wind-coupled storm trajectories with wall reflection and conservative surge radii, and active NFZ windows over a 56-tick horizon once per tick.
-- Fast O(1) wind-compensated clear-corridor physics with exact tick-by-tick angle-sweeping rollout whenever a leg intersects a swept storm/NFZ envelope.
-- Goal-inside-storm handling disables storm-avoidance penalty for a storm containing the target hub/drop; emergency RTB always chooses the minimum-drain storm policy rather than blindly flying through storms.
-- Continuous airborne single-step hard safety guard aborts to the best reachable powered hub before battery can drop below safe RTB reserve.
+- Precomputes exact wind-forecast schedules, wind-coupled storm trajectories (`v + 0.15 * wind`, wall reflections, conservative `max(radius, target_radius)` during `WARNING`/`SURGE`), and active NFZ windows over a 56-tick horizon once per tick.
+- Uses O(1) crosswind-cancelled physics on clear corridors (checked against swept storm + NFZ envelopes) and exact tick-by-tick angle-sweep steering near hazards; disables storm-avoidance penalty when a target hub lies inside a storm so drones never stall outside storm-covered hubs.
+- Enforces an airborne post-step survival guard before every delivery step so changing winds/storms trigger timely RTB before battery reaches a point of no return.
 
-## Ablation Record (on `public` + `tune` only)
-- **Base (`hybrid_best` v2.1):** Public Agg `575.44`, Tune Agg `469.55`
-- **+ `auction` regret clearing:** Public Agg `569.36` (`-6.08`), Tune Agg `469.11` (`-0.44`) -> **Reverted**
-- **+ `zone_fleet` hub-demand & pad-congestion balancing:** Public Agg `586.61` (`+11.17`), Tune Agg `479.68` (`+10.13`) -> **Kept**
-- **+ `relay` Heavy trunk feeder + same-tick handoff:** Public Agg `571.50` (`-15.11`), Tune Agg `470.47` (`-9.21`) -> **Reverted**
-- **+ Knapsack `min_r=2` & batching incentive tuning:** Public Agg `589.39` (`+2.78`), Tune Agg `483.66` (`+3.98`) -> **Kept**
+## Ablation Decisions (Tuned Strictly on `tune` + `public`; `holdout` Untouched)
+- **Kept — Pre-charge lookahead + cargo-abort reachability guard:** Public Agg `589.39 -> 602.20` (`+12.81`), Tune Agg `483.66 -> 497.43` (`+13.77`).
+- **Kept — `zone_fleet` 10-tick dynamic sector rebalancing (`ONLINE`-only return affinity):** Public Agg `602.20 -> 612.54` (`+10.34`), Tune Agg `497.43 -> 500.45` (`+3.02`), and generalized cleanly on untouched Holdout (`456.33 -> 459.18`, Avg `471.53 -> 476.34`).
+- **Rejected — `auction` regret clearing:** Regressed both Public (`-14.25`) and Tune (`-0.82`, 1 crash) by disrupting class-specialized `HEAVY >7.5 kg` / `SCOUT -> RUNNER` ordering.
+- **Rejected — `relay` Heavy-to-courier trunk handoff:** Regressed Public (`-22.28`) and Tune (`-4.56`) when triggered; direct multi-stop Heavy batches beat 2-hop relay on turnaround and energy efficiency.
 
 ## Strengths
-- **Rank #1 across every suite** (`Public`, `Tune`, `Holdout`, and `All-16`).
-- **0 crashes, 0 NFZ violations, 0 invalid actions** across all 16 benchmark maps.
-- Scans **100% of recon zones** across all public, tune, and holdout maps (typically within 3–6 ticks of activation).
-- Fast (`1.74 s` avg CPU/map, `<= 58 ms` max single-tick wall time on public maps).
+- **Rank #1 across all suites** (`Public`, `Tune`, `Holdout`, and `All-16`), with **`0` crashes, `0` NFZ hits, and `0` invalid actions across all 16 benchmark maps** (`125.0/125` Fleet Safety on every map).
+- Captures `100%` of active recon zones (`1/1` on every map with recon) and finishes well inside CPU limits (`2.35 s` avg CPU/map vs `30 s` limit).
 
 ## Weaknesses
-- Average batch size remains conservative (~1.1–1.2 stops) due to strict battery/freshness margins, capping `energy_efficiency` around `89–98 / 175`.
-- Still uses greedy per-drone trip construction rather than multi-tick lookahead over upcoming order spawns or coordinated multi-drone pickup handoffs.
+- Conservative safety reserve (`max(8, 0.08*max_bat + 0.10*drain) + 5.5` near storms) leaves some late-game margin unused on sparse deep-frontier maps (`pub_04_frontier_relay: 549.99`, `hold_05_mega_hub_spoke: 419.14`).
+- Swept storm envelope (`rf + 42u`) occasionally triggers full tick-by-tick rollouts when a storm passes near a corridor (`tune_05_storm_gauntlet` CPU `5.86 s`, still `< 20%` of the `30 s` budget).
 
-## Benchmark Results
-- **Public Agg (0.7*Avg + 0.3*Min):** `589.39` (Avg `616.7`, Min `525.7`) — Maps 1-4: `665.50`, `606.93`, `668.54`, `525.73`
-- **Tune Agg:** `483.66` (Avg `506.3`, Min `430.8`)
-- **Holdout Agg:** `456.33` (Avg `471.5`, Min `420.9`)
-- **All-16 Agg:** `490.87`
-- **Totals across all 16 maps:** `0` crashes, `0` NFZ hits, `0` invalid actions, avg CPU `1742.2 ms`.
+## Benchmark Results (Final 16-Map Run)
+- **Public Agg (`0.7*Avg + 0.3*Min`):** **`612.54`** (Avg `639.35`, Min `549.99`)
+  - `pub_01_valley_ops`: `693.27` (`102/145` delivered, `91` on-time)
+  - `pub_02_gale_corridor`: `632.88` (`101/155` delivered, `87` on-time)
+  - `pub_03_cold_chain_surge`: `681.26` (`113/160` delivered, `99` on-time)
+  - `pub_04_frontier_relay`: `549.99` (`72/145` delivered, `66` on-time)
+- **Tune Agg:** **`500.45`** (Avg `526.77`, Min `439.05`)
+- **Holdout Agg (Primary Ranking Metric):** **`459.18`** (Avg `476.34`, Min `419.14`)
+- **All-16 Agg:** **`500.94`** (Avg `536.00`, Min `419.14`)
+- **Totals across all 16 maps:** `0` crashes, `0` NFZ hits, `0` invalid actions, avg CPU `2354.5 ms`.

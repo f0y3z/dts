@@ -23,16 +23,17 @@ Upgrade the naive starter baseline with exact-physics trajectory validation, win
 - Sweeps steering angles to strictly avoid active NFZs (`pad = 2.0-3.0u`) and avoidable storms; disables storm-avoidance penalty when a hub or drop lies inside a storm so drones never stall outside a storm-covered hub.
 
 ## Strengths
-- Eliminates almost all crashes (0 crashes on all 4 public and 6 tune maps) and achieves 0 NFZ violations and 0 invalid actions across all 16 benchmark maps.
-- Huge jump over baseline (+387.7 pts on Public Agg, +303.4 pts on Holdout Agg).
+- **0 crashes, 0 NFZ hits, and 0 invalid actions across all 16 benchmark maps** (achieving a full `125.0/125` Fleet Safety on every map after adding exact battery-reachability fallback during RTB).
+- Huge jump over baseline (`+388.14` pts on Public Agg, `+317.84` pts on Holdout Agg).
 
 ## Weaknesses
-- Single-order trips only: wastes battery and drone-ticks on separate round trips (`energy_efficiency` ~88-96 vs potential 130+).
+- Single-order trips only: wastes battery and drone-ticks on separate round trips (`energy_efficiency` ~76–98).
 - Ignores value-per-tick rate, perishable freshness decay, early-turnaround bonus, and recon zone scanning.
-- Runs full tick-by-tick leg rollouts even on clear corridors (~3.8s CPU/map).
+- Runs full tick-by-tick leg rollouts even on clear corridors (`3842.8 ms` avg CPU/map).
 
-## Benchmark Results
-- **Public Agg (0.7*Avg + 0.3*Min):** `539.22` (Avg `566.2`, Min `476.1`) — Maps 1-4: `633.26`, `543.61`, `611.98`, `476.15`
-- **Tune Agg:** `439.99` (Avg `464.8`, Min `382.2`)
-- **Holdout Agg:** `405.31` (Avg `439.9`, Min `324.6`)
-- **Totals across all 16 maps:** `1` crash (`hold_04_deep_frontier`), `0` NFZ hits, `0` invalid actions, avg CPU `3796.9 ms`.
+## Benchmark Results (Final 16-Map Run)
+- **Public Agg (`0.7*Avg + 0.3*Min`):** `539.65` (Avg `566.48`, Min `477.05`) — Maps 1–4: `633.26`, `543.61`, `611.98`, `477.05`
+- **Tune Agg:** `438.08` (Avg `464.53`, Min `376.38`)
+- **Holdout Agg:** `419.73` (Avg `445.23`, Min `360.23`)
+- **All-16 Agg:** `446.01` (Avg `482.78`, Min `360.23`)
+- **Totals across all 16 maps:** `0` crashes, `0` NFZ hits, `0` invalid actions, avg CPU `3842.8 ms`.

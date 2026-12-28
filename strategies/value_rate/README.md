@@ -23,14 +23,15 @@ Single-order dispatch maximizing expected scoring points per cycle tick and per 
 
 ## Strengths
 - **0 crashes, 0 NFZ hits, 0 invalid actions** across all 16 benchmark maps.
-- Fast (~2.17 s avg CPU per map, well within the 30 s budget) and stronger than `safe_greedy` on both Tune (`443.31` vs `439.99`) and Holdout (`413.82` vs `405.31`).
+- Fast (`2438.5 ms` avg CPU per map, well within the 30 s budget) and stronger than `safe_greedy` on Tune (`443.31` vs `438.08`) and All-16 (`447.69` vs `446.01`).
 
 ## Weaknesses
-- Single-order trips only, capping `energy_efficiency` around `87-96` and throughput on dense/heavy maps.
+- Single-order trips only, capping `energy_efficiency` and throughput on dense/heavy maps (`Holdout Agg = 413.82`, trailing `safe_greedy`'s `419.73` due to lower `hold_06_pad_crisis` throughput).
 - No proactive recon zone scanning.
 
-## Benchmark Results
-- **Public Agg (0.7*Avg + 0.3*Min):** `536.42` (Avg `565.8`, Min `467.8`) — Maps 1-4: `627.70`, `563.21`, `604.51`, `467.84`
-- **Tune Agg:** `443.31` (Avg `475.3`, Min `368.7`)
-- **Holdout Agg:** `413.82` (Avg `434.1`, Min `366.5`)
-- **Totals across all 16 maps:** `0` crashes, `0` NFZ hits, `0` invalid actions, avg CPU `2168.9 ms`.
+## Benchmark Results (Final 16-Map Run)
+- **Public Agg (`0.7*Avg + 0.3*Min`):** `536.42` (Avg `565.82`, Min `467.84`) — Maps 1–4: `627.70`, `563.21`, `604.51`, `467.84`
+- **Tune Agg:** `443.31` (Avg `475.29`, Min `368.70`)
+- **Holdout Agg:** `413.82` (Avg `434.10`, Min `366.52`)
+- **All-16 Agg:** `447.69` (Avg `482.47`, Min `366.52`)
+- **Totals across all 16 maps:** `0` crashes, `0` NFZ hits, `0` invalid actions, avg CPU `2438.5 ms`.

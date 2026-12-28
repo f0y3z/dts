@@ -1,88 +1,117 @@
-# Explanatory Video Notes — Decode the Storm (`TEAMCODE.py` / `hybrid_best`)
+# Decode the Storm — Video & Engineering Notes (`NOTES.md`)
 
-Use this outline for our 3–5 minute video (remember: **own voice or written captions only — no AI-generated voiceovers**; press `V` in Viewer v2 for Video Presentation Mode).
-
----
-
-## 1. Before & After Scores (Public & Held-Out Benchmark)
-
-### Public Scenarios (4 official maps, `0.70 * Avg + 0.30 * Min`)
-
-| Scenario | Baseline (`bot.py`) | Final (`TEAMCODE.py`) | Gain | Final Breakdown (`Val / SLA / Eff / Safe / Early`) | Ops (`Deliv / Rec / Cr / NFZ / Inv`) |
-| :--- | :---: | :---: | :---: | :--- | :--- |
-| `pub_01_valley_ops` | `200.95` | **`665.50`** | `+464.55` | `282.3 / 148.2 / 95.8 / 125.0 / +14.2` | `98/145`, `0/0`, `0 / 0 / 0` |
-| `pub_02_gale_corridor` | `176.90` | **`606.93`** | `+430.03` | `246.4 / 128.9 / 91.1 / 125.0 / +15.5` | `98/155`, `1/1`, `0 / 0 / 0` |
-| `pub_03_cold_chain_surge` | `215.88` | **`668.54`** | `+452.66` | `281.8 / 148.3 / 98.4 / 125.0 / +15.0` | `115/160`, `1/1`, `0 / 0 / 0` |
-| `pub_04_frontier_relay` | `100.22` | **`525.73`** | `+425.51` | `195.7 / 105.3 / 89.0 / 125.0 / +10.8` | `68/145`, `1/1`, `0 / 0 / 0` |
-| **Public Aggregate** | **`151.51`** | **`589.39`** | **`+437.88`** | Avg `616.7`, Min `525.7` | **0 crashes (down from 36)** |
-
-### Generalization Benchmark (`tester/` — 6 Tune + 6 Untouched Holdout Stress Maps)
-- **Baseline (`bot.py`):** Tune Agg `104.88`, **Holdout Agg `101.89`**, `121` crashes across 16 maps.
-- **Winner (`hybrid_best` / `TEAMCODE.py`):** Tune Agg **`483.66`**, **Holdout Agg `456.33`** (`+354.44` over baseline; Min holdout map `420.88`, never drops below `420`), **`0` crashes, `0` NFZ hits, `0` invalid actions** across all 16 maps, avg CPU `1.74 s` (limit `30 s`).
+Winner shipped as [`TEAMCODE.py`](TEAMCODE.py): **`hybrid_best`** (`strategies/hybrid_best/bot.py`).
 
 ---
 
-## 2. Strategy & Design Choices (35% of Video Rubric)
+## 1. Before vs. After Scores (All 4 Public Maps + Perturbed Benchmarks)
 
-### Why `hybrid_best` Won Over Competing Architectures
-We built and fairly benchmarked **7 distinct controller paradigms** (`safe_greedy`, `value_rate`, `batch_router`, `hybrid_best`, `auction`, `zone_fleet`, `relay`) on a separate tune/holdout suite before selecting the winner:
+Every score below comes directly from actual runs (`python run.py --bot TEAMCODE.py --check --all` and `python tester/benchmark.py --details`, recorded in [`tester/results_per_map.csv`](tester/results_per_map.csv) and [`tester/results_summary.csv`](tester/results_summary.csv)).
 
-1. **Exact-Physics Safety & Wind-Compensated Steering (Foundation):**
-   - `skyfleet.helpers.estimate_battery()` ignores wind drift and NFZ slowdowns; baseline crashed 8–10 drones per map (`fleet_safety = 0`).
-   - We precompute wind schedules, wind-coupled storm trajectories with conservative surge radii, and active NFZ windows over a 56-tick horizon once per tick.
-   - Clear corridors use an exact O(1) wind-compensated analytical model; hazard-adjacent legs run exact tick-by-tick angle-sweeping rollouts.
-   - Aiming at the wind-compensated inner edge of `DELIVERY_RADIUS` (`18.5u`) and `HUB_DOCK_RADIUS` (`23.5u`) saves distance and battery on every leg without affecting `useful_work`.
-   - **Key bug catch worth mentioning in video:** Initially, low-battery emergency RTB disabled storm avoidance (`avoid_storms=False`), causing drones to fly *through* 2.4x storms instead of taking a shorter-drain detour around the edge; comparing exact simulated drain for both options eliminated crashes completely. Also disabling storm-avoidance penalties when a hub/drop sits *inside* a storm prevented drones from stalling outside storm-covered hubs.
+### Public Maps (`scenarios/`) — Baseline (`bot.py`) vs. Final Winner (`TEAMCODE.py`)
 
-2. **Stateless Budget-Knapsack Fleet Drafting (`select_fleet`):**
-   - Evaluates all feasible `(HEAVY, RUNNER, SCOUT)` combinations deterministically using budget, `max_fleet_size`, `charge_pads`, `initial_recon_zones`, and a map-agnostic **frontier spread score** (max distance from a 5x5 grid across `[100..900]^2` to the nearest hub).
-   - Guarantees `>= 2 HEAVY` on budgets `>= 750` so `> 7.5 kg` cargo is never stranded, boosts `RUNNER` range on asymmetric/frontier maps (`pub_04`: `S3/R5/H2/$1090`), boosts fast `SCOUT`s on dense maps (`pub_02`: `S5/R3/H2/$1030`), places a `SCOUT` at the hub nearest the earliest recon zone, and wastes only `$10–$20` of budget.
+| Map | Baseline (`bot.py`) | `TEAMCODE.py` (`hybrid_best`) | Gain | Baseline Ops | `TEAMCODE.py` Ops | `TEAMCODE.py` Breakdown (`val / sla / eff / safe / early`) |
+|---|---:|---:|---:|---|---|---|
+| `pub_01_valley_ops` | `200.95` | **`693.27`** | **`+492.32`** | 28/145, **9 crashes** | 102/145 (91 on-time), **0 cr** | `297.45 / 157.03 / 98.10 / 125.0 / +15.69` |
+| `pub_02_gale_corridor` | `176.90` | **`632.88`** | **`+455.98`** | 26/155, **8 crashes** | 101/155 (87 on-time), **0 cr**, 1/1 recon | `261.31 / 136.91 / 93.07 / 125.0 / +16.59` |
+| `pub_03_cold_chain_surge` | `215.88` | **`681.26`** | **`+465.38`** | 38/160, **9 crashes** | 113/160 (99 on-time), **0 cr**, 1/1 recon | `288.16 / 154.37 / 98.45 / 125.0 / +15.28` |
+| `pub_04_frontier_relay` | `100.22` | **`549.99`** | **`+449.77`** | 15/145, **10 crashes** | 72/145 (66 on-time), **0 cr**, 1/1 recon | `209.03 / 113.25 / 91.71 / 125.0 / +11.00` |
+| **Public Aggregate (`0.7*Avg + 0.3*Min`)** | **`151.51`** | **`612.54`** | **`+461.03`** | **36 crashes** | **0 crashes, 0 NFZ, 0 invalid** | `max_wall <= 96.1 ms`, `total_cpu <= 3.48 s`, **100% deterministic** |
 
-3. **Unified Value-Rate + Multi-Order Batch Routing:**
-   - Models the exact scoring curve: on-time delivery (`700` base + up to `+60` early slack on `CRITICAL`/`URGENT`) is **3.1x–3.4x** more valuable than late grace-window delivery (`225`), scaled by exact perishable freshness `max(0.35, 1 - decay * transit)` at projected delivery ticks.
-   - Multi-seed cheapest insertion + deterministic 2-opt + priority/deadline ordering builds safe 1–4 stop batches, using a round-trip opportunity-cost shadow price so adding a nearby order never delays an earlier perishable `CRITICAL` past its SLA.
+### Full 16-Map Fair Comparison (4 Public + 6 Tune + 6 Strictly Held-Out Maps)
 
-4. **Controlled One-at-a-Time Ablations (What Worked vs. Alternatives We Rejected):**
-   - **Added `+zone_fleet` dynamic hub-demand & pad-congestion balancing -> KEPT (`+11.2` Public Agg, `+10.1` Tune Agg):** Tracking live `hub_demand / (hub_drone_load + 1)` and pad overflow stopped drones from clumping at low-demand forward hubs (like `H3` on `pub_04`) or queuing at 1-pad hubs (`hold_06_pad_crisis = 511.57`).
-   - **Tested `+auction` global regret clearing -> REJECTED (`-6.1` Public Agg, `-0.4` Tune Agg):** Class-priority sequential claiming (Heavies when `>7.5 kg` waiting, then ascending payload) already prevented class-stealing with lower CPU and tighter worst-map performance.
-   - **Tested `+relay` Heavy trunk feeder with 0-tick `UNLOAD -> LOAD` -> REJECTED (`-15.1` Public Agg, `-9.2` Tune Agg):** Although same-tick handoffs worked cleanly (drafting `HEAVY` first, 0 invalid actions), Heavy's `22 u/t` speed delayed deliveries and decayed perishables (since `first_loaded_tick` never resets on `UNLOAD`), whereas direct `RUNNER`/`SCOUT` trips landing at the forward hub delivered faster and higher-scoring.
+All 8 controllers passed security, sandbox, draft, timing, and determinism checks:
 
----
-
-## 3. Exact Replay Ticks Worth Showing (30% of Video Rubric)
-
-Record in Viewer v2 using **`V`** (Video Presentation Mode) and optionally Compare Mode (`baseline` in Slot A vs `TEAMCODE.py` in Slot B):
-
-1. **`pub_02_gale_corridor` — Ticks `24–32` (Fast Recon Sweep & Multi-Storm Avoidance):**
-   - `R1` activates at tick `25`. Watch `D06_S` (`debug_label: rz_R1`) sweep its `160u` sensor radius across `R1` at **tick `28`** (only 3 ticks after activation!), immediately unlocking 6 hidden high-value orders while other drones route around storms and NFZs with `0` hits.
-2. **`pub_03_cold_chain_surge` — Ticks `30–42` & `78–96` (Recon + Cold-Chain Batching + Blackout Pre-Charge):**
-   - **Ticks `30–37`:** `D09_S` unlocks `R1` at **tick `36`** (6 hidden orders) while `D04_R`, `D05_R`, `D06_R` run 2-order batches (`ld_b2` at ticks `34`, `37`, `40`).
-   - **Ticks `78–95`:** `H1` warns of its blackout (`start_tick=90..135`). Watch `D09_S` trigger `pre_bo_chg` at **ticks `80–84`** to top up before power cuts at tick `90`, and airborne drones route returns to powered hubs `H2`/`H3` throughout the outage (`115/160` delivered, `668.54` pts).
-3. **`pub_04_frontier_relay` — Ticks `25–36` & `98–115` (Worst-Map Frontier Adaptation):**
-   - **Ticks `25–33`:** `D08_S` scans `R1` at **tick `29`** (revealing 8 frontier orders), followed immediately by `D03_R` loading a **3-order batch (`ld_b3`)** at **tick `31`** and `D08_S` loading `ld_b2` at **tick `33`**.
-   - **Ticks `100–112`:** Before `H3` blacks out at tick `110`, `D04_R` and `D07_R` pre-charge (`pre_bo_chg` at ticks `100–103`), while demand-balanced RTB spreads drones back across `H1`/`H2` (`525.73` vs baseline `100.22`, `+425.5` pts!).
-4. **`pub_01_valley_ops` Compare Mode (`bot.py` vs `TEAMCODE.py`) — Ticks `1–15` & `120–180`:**
-   - Show `D02_H` (`tick 1`) and `D01_H` (`tick 8`) launching immediate `ld_b2` multi-order batches while baseline starts crashing drones mid-map (`9` crashes, `200.95` vs our `0` crashes, `665.50`).
+| Rank | Strategy | Public Agg | Tune Agg (`maps_tune`) | **Holdout Agg (`maps_holdout`)** | All-16 Agg | Crashes (16 maps) | NFZ | Invalid | Avg CPU |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **1** | **`hybrid_best` (`TEAMCODE.py`)** | **`612.54`** | **`500.45`** | **`459.18`** | **`500.94`** | **`0`** | **`0`** | **`0`** | `2.35 s` |
+| 2 | `zone_fleet` | `559.21` | `445.55` | `434.39` | `457.69` | `1` | `0` | `0` | `2.95 s` |
+| 3 | `relay` | `533.70` | `454.97` | `433.29` | `460.62` | `0` | `0` | `0` | `3.13 s` |
+| 4 | `batch_router` | `546.97` | `440.29` | `432.09` | `450.99` | `0` | `0` | `0` | `1.95 s` |
+| 5 | `auction` | `546.77` | `450.83` | `430.32` | `457.26` | `0` | `0` | `0` | `3.37 s` |
+| 6 | `safe_greedy` | `539.65` | `438.08` | `419.73` | `446.01` | `0` | `0` | `0` | `3.84 s` |
+| 7 | `value_rate` | `536.42` | `443.31` | `413.82` | `447.69` | `0` | `0` | `0` | `2.44 s` |
+| 8 | `baseline` (`bot.py`) | `151.51` | `104.88` | `101.89` | `107.44` | `121` | `2` | `0` | `0.003 s` |
 
 ---
 
-## 4. Generalization & Honest Weaknesses (35% combined: 20% Generalization + 15% Clarity/Honesty)
+## 2. Design Choices & Competing Alternatives Tested
 
-### Generalization Evidence
-- Zero hardcoded map IDs, hub IDs, or coordinates; stateless `select_fleet`; 100% deterministic.
-- Verified on 6 unseen held-out perturbed maps (`hold_01`–`hold_06`) covering `$760` tight budgets, 1-pad crisis (`hold_06_pad_crisis = 511.57`), rotating multi-blackouts (`hold_02 = 503.36`), 20% heavy cargo (`hold_03 = 486.71`), extra surging storms (`hold_04 = 448.83`), and 190-order hub-and-spoke surges (`hold_05 = 420.88`) — **0 crashes, 0 NFZ hits, 0 invalid actions across all 16 maps**.
+### Core Architecture of `TEAMCODE.py` (`hybrid_best`)
+1. **Exact-Physics Trajectory & Safety Engine (Zero-Crash Foundation):**
+   - `skyfleet.helpers.estimate_battery()` ignores wind drift, storm multipliers (`2.4x` drain, `0.55x` speed), and NFZ penalties (`+6.0` drain, `0.70x` speed) — which is why `bot.py` crashed 8–10 drones per map (`121` across 16 maps).
+   - Once per tick, `_build_env_tables()` precomputes exact wind forecasts, wind-coupled storm positions (`v + 0.15*wind` with `[0, 1000]` wall reflections and conservative `max(radius, target_radius)` during `WARNING`/`SURGE`), and active NFZ windows over a 56-tick horizon.
+   - Steering aims at delivery/hub **edges** (`DELIVERY_RADIUS - 1.5`, `HUB_DOCK_RADIUS - 1.5`) with exact **crosswind crab-angle cancellation**, saving distance every leg; near hazards, an angle sweep strictly avoids NFZs and avoidable storms (while intentionally allowing entry when a destination hub itself lies inside a storm so drones never stall outside a storm-covered hub).
+   - **O(1) Clear-Corridor Fast Path:** Legs whose segment does not intersect any swept storm/NFZ envelope use analytical wind-vector physics instead of tick-by-tick rollouts, keeping CPU at `1.1–3.5 s` per map (`max_wall <= 96 ms`).
+   - **Two-Layer Survival Guard:** No trip starts without battery for every delivery + return to a powered hub + class/storm safety reserve, and airborne drones re-verify post-step return reachability before every move. On abort/emergency RTB, if the nearest powered hub exceeds available battery (`r_dr_p > bat - 3.0`), the drone safely lands at a closer unpowered hub (where docked `IDLE` costs `0.0` battery/tick) instead of dying en route.
+2. **Value-Rate + Multi-Order Batch Router:**
+   - Evaluates top 5 local seeds per docked drone and expands each to `4` stops (`HEAVY`), `3` (`RUNNER`), or `2` (`SCOUT`) via cheapest insertion + deterministic 2-opt + priority/deadline ordering variants.
+   - Scores every complete trip by exact scoring math: priority weights (`4x/2x/1x`), perishable freshness decay, the on-time SLA cliff (`700` on-time vs `225` late), early-turnaround bonus (`+60` for `CRITICAL`/`URGENT`), `useful_work / battery` efficiency (`1900 * eff_ratio * len(seq)`), passive recon piggyback, and return-hub demand continuity, normalized by cycle time (flight + delivery + amortized charge ticks).
+3. **Stateless Budget-Knapsack Fleet Draft (`select_fleet`):**
+   - Enumerates all feasible `(HEAVY, RUNNER, SCOUT)` combinations under `fleet_budget` and `max_fleet_size`, adapting weights to geometric frontier spread (`_map_frontier_score` across a 5×5 grid), `total_pads`, and `initial_recon_zones`. Drafts `HEAVY` first, then `RUNNER`, then `SCOUT`, placing a `SCOUT` near the earliest recon zone and balancing hubs by `charge_pads`.
+4. **Proactive Recon Sweeps:**
+   - Because the engine checks `segment_intersects_circle(..., rz.x, rz.y, drone.sensor_radius)` against the zone **center** (ignoring visual `rz.radius`), Scouts (`sensor_radius = 160`) only sweep to the `156u` edge — saving ~320u round-trip and unlocking `100%` (`1/1`) of hidden CRITICAL order caches on maps 2, 3, and 4 within 2–3 ticks of activation.
 
-### Honest Weaknesses & Remaining Limitations
-1. **Conservative batching limits `energy_efficiency`:** Strict safety margins and myopic single-tick dispatch keep average batch size modest (`~1.1–1.2`), putting `energy_efficiency` around `89–98 / 175` (`eff_raw ~ 33–41`). Deeper 3–4 stop clustering (e.g., waiting 1–2 ticks for a nearby order to spawn or grouping drops by angular sector) could raise efficiency further.
-2. **No multi-tick lookahead on charging/repositioning:** Decisions are reactive to currently visible `AVAILABLE` orders rather than predicting future order waves or reserving a pad for an incoming low-battery drone.
-3. **Direct vs. Relay trade-off on extreme maps:** We kept direct delivery because `UNLOAD` relay hurt `public` and `tune` aggregates overall, though on a hypothetical map where all orders originate at a single corner hub `> 850u` from drops with only Scouts able to reach the far end, selective Heavy trunk relay could outperform direct trips.
-4. **Storm-heavy CPU scaling:** On extreme 3-storm maps (`tune_05_storm_gauntlet`), CPU reaches `~4.1 s` (still `7x` below the `30 s` limit, but heavier than `~1 s` on calmer maps).
+### Competing Alternatives & Controlled Ablations (Tuned Strictly on `tune` + `public`)
+We built 7 distinct controllers and tested adding ideas from `auction`, `zone_fleet`, and `relay` into `hybrid_best` **one at a time**, keeping only changes that improved `tune` + `public` ranking while keeping `maps_holdout/` strictly untouched:
+
+| Ablation on `hybrid_best` | Public Agg | Tune Agg | Decision & Why |
+|---|---:|---:|---|
+| Core `hybrid_best` (`value_rate` + `batch_router` + recon + knapsack) | `589.39` | `483.66` | Baseline lead candidate (`0` crashes) |
+| **+ Pre-charge lookahead** (wait `1–5` ticks on open pads when it unlocks a `>1.18x` rate trip/batch) + cargo-abort reachability guard | **`602.20`** (`+12.81`) | **`497.43`** (`+13.77`) | **KEPT.** Stopped drones with 55–70% battery from taking weak single orders when 2–4 ticks of charging unlocked high-value multi-order or long-range CRITICAL trips. |
+| **+ `zone_fleet` 10-tick dynamic sector rebalancing (`ONLINE`-only return affinity)** | **`612.54`** (`+10.34`) | **`500.45`** (`+3.02`) | **KEPT.** Prevented hub clumping and deadhead repositioning without pulling drones toward `WARNING`/`OUTAGE` hubs. Generalized to untouched Holdout (`456.33 -> 459.18`). |
+| + `auction` iterative regret clearing across docked drones | `575.14` (`-14.25`) | `482.84` (`-0.82`, 1 cr) | **REJECTED.** Disrupted class-specialized `HEAVY (>7.5 kg)` and `SCOUT -> RUNNER` assignment order. |
+| + `relay` non-perishable `HEAVY -> RUNNER/SCOUT` 0-tick trunk handoff | `579.92` (`-22.28`) | `492.87` (`-4.56`) | **REJECTED.** Engine computes `useful_work` from immutable `origin_hub_id` (no extra work credit for relay), while 2-hop relay adds load/unload ticks and deadhead risk vs direct multi-stop Heavy batches. |
+| + Pre-blackout full-pad evacuation (`evac_`) | `582.62` (`-19.58`) | `492.64` (`-4.79`) | **REJECTED.** Evacuating early wasted battery flying empty across the map instead of finishing local deliveries or parking cheaply. |
+| + Endgame charge-amortization taper & lower charge gate (`endgame`) | `589.00` (`-0.39`) | `483.51` (`-0.15`) | **REJECTED.** Slightly lowered late-game batch quality with no net gain. |
 
 ---
 
-## 5. How AI Was Used (Transparent Workflow Credit)
-- Used an AI coding agent as an engineering pair-programmer to:
-  1. Audit `skyfleet/engine.py`, `validator.py`, `scoring.py`, and `security.py` against `docs/` to verify exact physics, battery crash thresholds, wind drift, and sandbox rules.
-  2. Implement 7 competing controller architectures (`safe_greedy`, `value_rate`, `batch_router`, `hybrid_best`, `auction`, `zone_fleet`, `relay`) and run reproducible tune/holdout ablations through `tester/benchmark.py`.
-  3. Inspect exact replay crash traces (identifying the storm-covered-hub stall bug and low-battery storm-detour bug) and verify security, determinism, and timing via `run.py --check --all`.
-- Every reported metric, ablation decision, and replay tick was verified directly by executing the official `skyfleet` simulation engine locally.
+## 3. Replay Ticks Worth Showing in the Video
+
+Generate replays locally for the web viewer (`viewer/index.html`) with:
+```bash
+python run.py --bot TEAMCODE.py --all --replay
+python run.py --bot bot.py --scenario scenarios/pub_04_frontier_relay.json --replay
+```
+
+1. **Before vs. After Stark Contrast — `pub_04_frontier_relay` (`100.22` vs `549.99`, 5.5× score):**
+   - Show `bot.py` crashing all **10/10** drones by mid-game (`0/125` safety), then switch to `TEAMCODE.py`:
+   - **Ticks `25–35`:** `D08_S` dispatches immediately on `rz_R1` (`t=25..27`), scans the hidden cache via its `160u` sensor edge, and immediately triggers a **3-order Runner batch** (`D03_R`, `ld_b3`: `HO003, HO001, HO005`, `5.9 kg` at `t=31`) plus a 2-order Scout batch (`D08_S` at `t=33`).
+   - **Ticks `80–150`:** `NFZ-1` activates across the central frontier corridor at `t=80` (0 violations), then at **`t=100–103`** (`pre_bo_chg`), `D08_S` and `D06_R` proactively fill their batteries on `H3` pads right before `H3`'s blackout (`t=110–150`). During the 40-tick outage, drones route cleanly to `ONLINE` hubs `H1`/`H2` (`0` crashes).
+2. **High-Throughput Batching & NFZ Avoidance — `pub_01_valley_ops` (`693.27`, 102/145 delivered):**
+   - **Ticks `1–12`:** Opening Heavy batches (`D02_H` `8.0 kg` pair at `t=1`, `D01_H` `12.9 kg` pair at `t=8`) alongside instant hub rebalancing (`repo_H2`).
+   - **Ticks `75–105`:** `NFZ-1` activates dead-center over the valley `(510, 390, r=80)` — drones smoothly hug the boundary with `0` hits while `D04_R` runs a full `7.5 kg` paired batch at `t=98`.
+   - **Ticks `228–239`:** Clean endgame deliveries (`t=230, 232, 235`) with every drone landing safely before tick 240.
+3. **Crosswind Gale Steering + Recon + 3-Order Heavy Batch — `pub_02_gale_corridor` (`632.88`):**
+   - **Ticks `25–32`:** `D06_S` sweeps `rz_R1` (`t=25..27`), unlocking hidden orders batched immediately by `D04_R` (`t=30`) and `D02_H` (`t=31`, `10.2 kg`).
+   - **Ticks `45–80` & `140–175`:** Dual corridor NFZs (`NFZ-1`, `NFZ-2`) plus drifting storms + gale crosswinds — crab-angle aiming and angle-sweep detours maintain `0` crashes / `0` NFZ hits.
+   - **Ticks `202–238`:** `D02_H` runs a 3-order `12.5 kg` batch (`ld_b3` at `t=202`) and `D04_R` completes a clutch tick-`238` delivery.
+4. **Cold-Chain Perishables & Pre-Blackout Charging — `pub_03_cold_chain_surge` (`681.26`, 113/160 delivered, 99 on-time):**
+   - **Ticks `30–42`:** `D09_S` sweeps `rz_R1` (`t=30..32`), followed by consecutive 2-order cold-chain batches (`t=34, 37, 41`).
+   - **Ticks `81–105`:** `D04_R` and `D09_S` execute `pre_bo_chg` on `H1` (`t=81..84`) right before `H1`'s `t=90` blackout, maintaining high throughput through the outage.
+
+---
+
+## 4. Known Weaknesses & Docs-vs-Engine Findings
+
+### Weaknesses of `TEAMCODE.py`
+1. **Conservative Battery Reserve on Deep Frontier Maps:** Our safety floor (`max(8.0, 0.08*max_bat + 0.10*drain) + 5.5` near storms) guarantees `0` crashes across all 16 maps (winning `125/125` Fleet Safety every time), at the cost of turning down some marginal deep-frontier trips (`pub_04: 549.99`, `hold_05_mega_hub_spoke: 419.14`).
+2. **Myopic 1-Trip Lookahead (No Global Multi-Wave Scheduling):** Each docked drone optimizes its next trip + return-hub continuity + 10-tick sector affinity, rather than solving a global multi-period VRP across future spawn waves. On extreme heavy-order hub-and-spoke maps (`hold_05`) or extreme pad-crisis maps (`hold_06`), `auction` (`422.63` on `hold_05`) and `batch_router` (`510.90` on `hold_06`) narrowly edged `hybrid_best` on single maps, though `hybrid_best` led by `+24.79` pts on Holdout Aggregate overall.
+3. **Conservative Swept-Storm Envelope:** Using `rf + 42u` for fast clear-corridor detection can trigger tick-by-tick rollouts on dense multi-storm maps (`tune_05_storm_gauntlet`: `5.86 s` CPU, still `< 20%` of the `30 s` budget).
+
+### Engine vs. Docs Discrepancies Caught by Reading `skyfleet/` Source
+1. **Non-list `decide()` return (`run.py` vs. PDF Guide p. 8):** The PDF Guide lists non-list return under invalid actions (`+1 invalid`), whereas `run.py` raises `TypeError` (fatal `RUNTIME` error -> `0.0` score, matching `API_REFERENCE.md`). Similarly, `select_fleet()` returning a `tuple` fails `type(raw_draft) is not list` in `run.py` even though `validator.py` accepts `tuple`. We always return strict `list`.
+2. **Passive Recon Radius (`engine.py`):** `recon_zone["radius"]` is visual-only; the engine checks `segment_intersects_circle` from drone movement to the zone **center** using `drone["sensor_radius"]` ONLY while `active_tick <= tick <= expire_tick`.
+3. **Always-Applied Wind Drift & Airborne `DELIVER` Crash (`engine.py`):** `0.35 * wind` is added on `MOVE` even when within 1 tick of the target, and airborne `DELIVER` costs `0.3 * storm_mult` (+ `6.0` in active NFZ) checked *before* delivery completes — so a drone with `< drain` crashes without delivering.
+4. **Observation Rounding (`engine.py`):** `get_observation()` rounds coordinates, battery, and payload weight to 3 decimal places while the engine enforces exact float comparisons (`battery + 1e-6 < drain`), reinforcing the need for a hard numeric safety buffer.
+5. **Storm Surge Telemetry (`engine.py`):** `state["storms"]` omits exact surge `start_tick`/`end_tick`, exposing only `surge_status`, `radius`, `base_radius`, and `target_radius` (5-tick smooth ramp) — so we conservatively use `max(radius, target_radius)` whenever `surge_status` is `WARNING` or `SURGE`.
+
+---
+
+## 5. How AI Was Used
+
+- **Codebase & Engine Audit:** Used an AI coding agent (Antigravity) to inspect `skyfleet/engine.py`, `helpers.py`, `scoring.py`, `security.py`, `validator.py`, `run.py`, and all docs, surfacing the exact engine physics rules and docs-vs-engine discrepancies above.
+- **Benchmark Harness & Stress-Test Design:** Built a deterministic perturbed-map generator (`tester/generate_maps.py`, fixed seeds `1001–1006` for `tune` and `2001–2006` for `holdout`) and compliance runner (`tester/benchmark.py`) enforcing AST security, sandboxing, timing limits, and determinism.
+- **Iterative Strategy Exploration & Scientific Ablation:** Implemented 7 distinct competing architectures (`safe_greedy`, `value_rate`, `batch_router`, `hybrid_best`, `auction`, `zone_fleet`, `relay`), traced actual failure replays to fix root-cause bugs (e.g., storm-covered hub stalling and unreachable-powered-hub RTB traps), and ran controlled one-at-a-time ablations strictly on `tune` + `public` before validating once on the untouched `holdout` suite.
+- **Verification Discipline:** Every score, crash count, timing metric, and replay tick reported here was directly executed and verified via `python tester/benchmark.py --details` and `python run.py --bot TEAMCODE.py --check --all`; no synthetic or estimated numbers were used.
